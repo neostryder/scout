@@ -215,6 +215,8 @@ test("one in-flight heal per incident does not block later ticks", async (t) => 
   assert.equal(app.events("heal").length, 1);
 });
 
+const warn: Partial<IncidentPacket> = { severity: "warning" };
+
 function holdSetup(t: TestContext, runCapture?: FleetServiceOptions["runCapture"]) {
   const timers: { fn: () => void; ms: number }[] = [];
   const app = setup(t, {
@@ -227,7 +229,7 @@ function holdSetup(t: TestContext, runCapture?: FleetServiceOptions["runCapture"
 
 test("a heal runs before the notice, and a still-open incident is announced after the hold", async (t) => {
   const app = holdSetup(t);
-  await app.service.accept([packet()]);
+  await app.service.accept([packet(warn)]);
   await drain();
   assert.equal(app.calls.length, 1);
   assert.equal(app.notices.length, 0);
@@ -242,9 +244,9 @@ test("a heal runs before the notice, and a still-open incident is announced afte
 
 test("an incident that recovers during the hold sends nothing at all", async (t) => {
   const app = holdSetup(t);
-  await app.service.accept([packet()]);
+  await app.service.accept([packet(warn)]);
   await drain();
-  await app.service.accept([packet({ recovered: true })]);
+  await app.service.accept([packet({ ...warn, recovered: true })]);
   await drain();
   app.timers.find((timer) => timer.ms === 10 * MIN)?.fn();
   await drain();
@@ -254,7 +256,7 @@ test("an incident that recovers during the hold sends nothing at all", async (t)
 
 test("a failed heal sends the notice at once with the heal failure", async (t) => {
   const app = holdSetup(t, async () => ({ code: 1, stdout: "", error: null }));
-  await app.service.accept([packet()]);
+  await app.service.accept([packet(warn)]);
   await drain();
   assert.deepEqual(app.notices.map((notice) => notice.kind).sort(), ["heal-failed", "incident"]);
   assert.equal(app.events("notice-held").length, 0);
@@ -262,12 +264,21 @@ test("a failed heal sends the notice at once with the heal failure", async (t) =
 
 test("a heal that is skipped for cooldown sends the notice at once", async (t) => {
   const app = holdSetup(t);
-  await app.service.accept([packet()]);
+  await app.service.accept([packet(warn)]);
   await drain();
   app.advance(1);
-  await app.service.accept([packet({ recovered: true })]);
-  await app.service.accept([packet()]);
+  await app.service.accept([packet({ ...warn, recovered: true })]);
+  await app.service.accept([packet(warn)]);
   await drain();
   assert.equal(app.calls.length, 1);
   assert.ok(app.notices.some((notice) => notice.kind === "incident"));
+});
+
+test("a critical incident skips the hold: the notice goes out first and the heal follows", async (t) => {
+  const app = holdSetup(t);
+  await app.service.accept([packet()]);
+  await drain();
+  assert.deepEqual(app.notices.map((notice) => notice.kind).sort(), ["healed", "incident"]);
+  assert.equal(app.events("notice-held").length, 0);
+  assert.equal(app.calls.length, 1);
 });

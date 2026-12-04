@@ -1086,7 +1086,7 @@ export class FleetService {
         continue;
       }
       const healer = decision.kind === "notify-now" ? this.healerFor(decision.incident) : undefined;
-      if (healer && healer.holdMinutes > 0) holding.set(id, { notice, healer });
+      if (healer && healer.holdMinutes > 0 && decision.incident.severity !== "critical") holding.set(id, { notice, healer });
       else outbound.push(notice);
     }
     await Promise.allSettled(outbound.map((item) => this.sendNotice(item, true)));
