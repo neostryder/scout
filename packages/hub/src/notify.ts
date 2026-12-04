@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { OutageNotice } from "@scout/core";
+import type { FleetNotice, OutageNotice } from "@scout/core";
 
 // Notices leave the hub two ways: a Discord webhook whose address lives only in the environment (SCOUT_DISCORD_WEBHOOK), and a desktop
 // notification on the hub machine. Neither address nor text is ever written to a tracked file, and the webhook address is never logged.
@@ -83,6 +83,23 @@ export function cressetKit(env: NodeJS.ProcessEnv = process.env, read: (path: st
     const mode = typeof entry.mode === "string" ? entry.mode : typeof config.default_mode === "string" ? config.default_mode : "direct";
     return mode === "direct" ? null : { kit: join(dirname(configPath), "cresset-notify.mjs"), sender: CRESSET_SENDER };
   } catch { return null; }
+}
+
+const FLEET_SEVERITY = { critical: "critical", warning: "warning", info: "info" } as const;
+
+/** Sends one fleet notice to Cresset with its incident fields, so Cresset can merge repeats by fingerprint and close the event when the incident recovers. */
+export async function cressetFleetNotice(notice: FleetNotice, kit: CressetKit | null = cressetKit()): Promise<"sent" | "spooled" | "off"> {
+  if (kit === null) return "off";
+  const incident = notice.incident;
+  const args = ["send", "--sender", kit.sender, "--title", notice.title.slice(0, 120), "--description", notice.body.slice(0, 1000), "--severity", FLEET_SEVERITY[notice.severity], "--component", incident?.component ?? "scout", "--class", incident?.failureClass ?? notice.kind];
+  if (notice.body.length > 1000) args.push("--body", notice.body.slice(0, 8000));
+  if (incident) {
+    const fingerprint = `scout-fleet:${incident.fingerprint}`.slice(0, 256);
+    args.push("--host", incident.host);
+    if (notice.kind === "recovered") args.push("--kind", "status", "--recovers", fingerprint);
+    else args.push("--fingerprint", fingerprint);
+  }
+  return (await runCressetKit(kit, args)) ? "sent" : "spooled";
 }
 
 /** Runs the client kit once. Resolves true when Cresset took the post and false when the kit spooled it for its next run (exit 1); only a usage or config error (2) rejects. */

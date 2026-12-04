@@ -13,6 +13,8 @@ export interface FleetNotice {
   incidentId: number | null;
   kind: "incident" | "recovered" | "escalation" | "digest" | "flapping" | "capped" | "healed" | "heal-failed" | "investigation";
   actions: { id: "investigate" | "snooze" | "mute"; label: string }[];
+  /** The incident behind the notice, for notifiers that route by fingerprint, host, and component. */
+  incident?: { fingerprint: string; host: string; component: string; failureClass: string; state: string };
 }
 
 export interface FleetNotifier {
@@ -51,7 +53,7 @@ export interface FleetHealer {
 }
 
 export interface FleetNotifierConfig {
-  type: "webhook" | "command" | "desktop";
+  type: "webhook" | "command" | "desktop" | "cresset";
   id: string;
   urlEnv: string | null;
   tokenEnv: string | null;
@@ -230,7 +232,7 @@ function notifier(value: unknown, index: number, env: (name: string) => string |
   if (!isRecord(value)) return null;
   if (Object.keys(value).some((key) => SECRET_FIELDS.has(key))) return null;
   const type = value.type;
-  if (type !== "webhook" && type !== "command" && type !== "desktop") return null;
+  if (type !== "webhook" && type !== "command" && type !== "desktop" && type !== "cresset") return null;
   if (value.id !== undefined && (typeof value.id !== "string" || value.id.length === 0 || value.id.length > 80)) return null;
   const id = typeof value.id === "string" ? value.id : `${type}-${index + 1}`;
   const urlEnv = value.urlEnv === undefined ? null : value.urlEnv;

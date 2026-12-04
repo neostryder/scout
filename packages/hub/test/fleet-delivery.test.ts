@@ -4,7 +4,8 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fingerprint, incidentById, listIncidents, openCatalog, type IncidentPacket } from "@scout/core";
-import { commandNotifier, FleetService, runCommand } from "../src/fleet.ts";
+import { commandNotifier, cressetNotifier, FleetService, runCommand } from "../src/fleet.ts";
+import { cressetFleetNotice } from "../src/notify.ts";
 
 const T = "2026-10-31T18:00:00.000Z";
 const QUIET = "2026-10-31T12:00:00.000Z";
@@ -208,6 +209,31 @@ test("an open critical escalates from the sweep and a fresh heartbeat resolves a
     service.stop();
   } finally {
     db.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("the Cresset notifier sends the incident fields and closes the event on recovery", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "scout-fleet-cresset-"));
+  try {
+    const out = join(dir, "argv.json");
+    const kitFile = join(dir, "kit.mjs");
+    writeFileSync(kitFile, `import { appendFileSync } from "node:fs"; appendFileSync(${JSON.stringify(out)}, JSON.stringify(process.argv.slice(2)) + "\\n");`);
+    const kit = { kit: kitFile, sender: "scout-notify" };
+    const incident = { fingerprint: "abc123", host: "desktop", component: "backup", failureClass: "ran-failed", state: "open" };
+    const base = { title: "warning: desktop backup", body: "backup failed", severity: "warning" as const, incidentId: 4, actions: [] };
+    assert.equal(await cressetFleetNotice({ ...base, kind: "incident", incident }, kit), "sent");
+    assert.equal(await cressetFleetNotice({ ...base, kind: "recovered", incident }, kit), "sent");
+    const [open, recovered] = readFileSync(out, "utf8").trim().split(String.fromCharCode(10)).map((line) => JSON.parse(line) as string[]);
+    assert.deepEqual(open?.slice(open.indexOf("--component"), open.indexOf("--component") + 6), ["--component", "backup", "--class", "ran-failed", "--host", "desktop"]);
+    assert.equal(open?.[open.indexOf("--fingerprint") + 1], "scout-fleet:abc123");
+    assert.equal(recovered?.includes("--fingerprint"), false);
+    assert.equal(recovered?.[recovered.indexOf("--recovers") + 1], "scout-fleet:abc123");
+    assert.equal(await cressetFleetNotice({ ...base, kind: "incident", incident }, null), "off");
+    const result = await cressetNotifier({ id: "cresset", send: async () => "off" }).send({ ...base, kind: "incident" });
+    assert.equal(result.ok, false);
+    assert.equal((await cressetNotifier({ id: "cresset", send: async () => "spooled" }).send({ ...base, kind: "incident" })).ok, true);
+  } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 });

@@ -278,3 +278,22 @@ test("an incident sends at most the daily cap of notices, then one capped notice
     db.close();
   }
 });
+
+test("with no cap set, an incident keeps sending a notice every time it opens again", () => {
+  const db = openCatalog(":memory:");
+  try {
+    const policy = { resolveAfterCleanChecks: 1, flapReopens: 100 };
+    const dead = (recovered = false) => packet({ failureClass: "dead", severity: "critical", recovered });
+    const kinds: string[] = [];
+    for (let cycle = 0; cycle < 8; cycle++) {
+      const at = plus(T, cycle * 20 * MIN);
+      kinds.push(...ingest(db, dead(), at, policy).map((decision) => decision.kind));
+      kinds.push(...ingest(db, dead(true), plus(at, 10 * MIN), policy).map((decision) => decision.kind));
+    }
+    assert.equal(kinds.filter((kind) => kind === "notify-now").length, 8);
+    assert.equal(kinds.includes("capped"), false);
+    assert.equal(kinds.includes("suppressed"), false);
+  } finally {
+    db.close();
+  }
+});

@@ -52,7 +52,7 @@ import {
   type Transport,
 } from "@scout/core";
 import { readJson } from "./services-api.ts";
-import { desktopNotice } from "./notify.ts";
+import { cressetFleetNotice, desktopNotice } from "./notify.ts";
 
 export interface TimerHandle { stop(): void }
 
@@ -405,6 +405,22 @@ export function commandNotifier(config: { id: string; command: string[]; run: Fl
       const result = await run(program, args, JSON.stringify(notice), 15_000);
       if (result.error || result.code !== 0) return { ok: false, error: safeError(result.error ?? `exit ${result.code ?? "null"}`) };
       return { ok: true, error: null };
+    },
+  };
+}
+
+/** Posts a fleet notice to Cresset through the client kit, keyed by the incident fingerprint so repeats merge and a recovery closes the open event. */
+export function cressetNotifier(config: { id: string; send?: typeof cressetFleetNotice }): FleetNotifier {
+  const post = config.send ?? cressetFleetNotice;
+  return {
+    id: config.id,
+    async send(notice: FleetNotice) {
+      try {
+        const sent = await post(notice);
+        return sent === "off" ? { ok: false, error: "Cresset client kit is not set up for Scout" } : { ok: true, error: null };
+      } catch (error) {
+        return { ok: false, error: safeError(error instanceof Error ? error.message : "cresset send failed") };
+      }
     },
   };
 }
@@ -1039,6 +1055,7 @@ export class FleetService {
         incidentId: incident.id,
         kind,
         actions: kind === "recovered" || kind === "flapping" ? [] : ACTIONS,
+        incident: { fingerprint: incident.fingerprint, host: incident.host, component: incident.component, failureClass: incident.failureClass, state: incident.state },
       },
     };
   }
@@ -1049,6 +1066,7 @@ export class FleetService {
       if (row.type === "webhook") built.push(webhookNotifier({ id: row.id, url: () => row.url(), ...(this.fetchImpl ? { fetch: this.fetchImpl } : {}) }));
       else if (row.type === "command" && row.command) built.push(commandNotifier({ id: row.id, command: row.command, run: this.run }));
       else if (row.type === "desktop") built.push(desktopNotifier({ id: row.id, ...(this.desktop ? { desktop: this.desktop } : {}) }));
+      else if (row.type === "cresset") built.push(cressetNotifier({ id: row.id }));
     }
     return built;
   }
