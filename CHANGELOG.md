@@ -4,6 +4,7 @@
 
 ### Added
 
+- [Visible] [Services] **Healers now run before the incident notice goes out.** A matching healer runs first, and the notice waits `holdMinutes` minutes (default 10) and goes out only if the incident is still open. Set `holdMinutes` to 0 to keep the old order.
 - [Visible] [Services] **Add `{ "type": "cresset" }` to `notifiers` in `fleet.json` to send fleet incident notices to Cresset.** It needs a `scout-notify` sender in `~/.cresset/cresset.json`, and without the kit the notice counts as not delivered and Scout retries once. Repeats of one incident merge into a single Cresset event, and a recovery closes it. Cresset picks whether Discord, Telegram, or iMessage delivers it.
 - [Visible] [Services] **The per-incident daily message limit is now off by default.** `maxNoticesPerDay` now defaults to 0, which means no limit, so an incident sends a message every time it opens again or escalates. Set it to a positive number to bring back the daily limit and the single "capped" notice. Flapping control and quiet hours still apply.
 - [Visible] [Services] **The hub now sends Cresset a quiet "Scout hub heartbeat" status event every five minutes, so Cresset can notice when the hub stops.** The event goes through the client kit only while the kit config has an active `scout-notify` sender, and it runs beside the existing relay-heartbeat post, which stays the same. The log gets one line when Cresset goes quiet and one when it answers again, instead of one per beat. Start the hub with `--no-relay` to skip it.

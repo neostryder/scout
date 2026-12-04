@@ -73,6 +73,8 @@ export interface FleetHealerConfig {
   cooldownMinutes: number;
   maxPerDay: number;
   timeoutSeconds: number;
+  /** Minutes a new incident notice waits after this healer runs, so a problem the heal fixes sends nothing. 0 sends the notice at once. */
+  holdMinutes: number;
 }
 
 export interface FleetCatalogConfig {
@@ -536,7 +538,7 @@ export function loadFleetConfig(path: string, env: (name: string) => string | un
     if (data.healers !== undefined) {
       section = "healers";
       if (!Array.isArray(data.healers)) return invalid();
-      const allowed = new Set(["id", "command", "host", "component", "failureClass", "cooldownMinutes", "maxPerDay", "timeoutSeconds"]);
+      const allowed = new Set(["id", "command", "host", "component", "failureClass", "cooldownMinutes", "maxPerDay", "timeoutSeconds", "holdMinutes"]);
       const exact = (value: unknown, max: number): value is string => typeof value === "string" && value.trim().length > 0 && value.length <= max && !/[\x00-\x1f*?^$]/.test(value) && !/^\/.*\/[a-z]*$/.test(value);
       const integer = (value: unknown, max: number): value is number => typeof value === "number" && Number.isSafeInteger(value) && value >= 1 && value <= max;
       for (const row of data.healers) {
@@ -547,8 +549,10 @@ export function loadFleetConfig(path: string, env: (name: string) => string | un
         const cooldownMinutes = row.cooldownMinutes === undefined ? 60 : row.cooldownMinutes;
         const maxPerDay = row.maxPerDay === undefined ? 3 : row.maxPerDay;
         const timeoutSeconds = row.timeoutSeconds === undefined ? 120 : row.timeoutSeconds;
+        const holdMinutes = row.holdMinutes === undefined ? 10 : row.holdMinutes;
         if (!integer(cooldownMinutes, 1440) || !integer(maxPerDay, 24) || !integer(timeoutSeconds, 300)) return invalid();
-        healers.push({ id: row.id, command, host: row.host, component: row.component, failureClass: row.failureClass as FailureClass, cooldownMinutes, maxPerDay, timeoutSeconds });
+        if (typeof holdMinutes !== "number" || !Number.isSafeInteger(holdMinutes) || holdMinutes < 0 || holdMinutes > 120) return invalid();
+        healers.push({ id: row.id, command, host: row.host, component: row.component, failureClass: row.failureClass as FailureClass, cooldownMinutes, maxPerDay, timeoutSeconds, holdMinutes });
       }
     }
     const expected: ExpectedRun[] = [];

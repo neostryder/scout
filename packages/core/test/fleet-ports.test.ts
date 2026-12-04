@@ -304,9 +304,10 @@ test("healers require an exact allowlist and apply bounded rate and timeout defa
       return loadFleetConfig(path);
     };
     assert.equal(load([healer]).fileError, null);
-    assert.deepEqual(load([healer]).healers, [{ ...healer, cooldownMinutes: 60, maxPerDay: 3, timeoutSeconds: 120 }]);
+    assert.deepEqual(load([healer]).healers, [{ ...healer, cooldownMinutes: 60, maxPerDay: 3, timeoutSeconds: 120, holdMinutes: 10 }]);
+    for (const holdMinutes of [0, 1, 120]) assert.equal(load([{ ...healer, holdMinutes }]).healers?.[0]?.holdMinutes, holdMinutes);
     for (const limits of [{ cooldownMinutes: 1, maxPerDay: 1, timeoutSeconds: 1 }, { cooldownMinutes: 1440, maxPerDay: 24, timeoutSeconds: 300 }]) {
-      assert.deepEqual(load([{ ...healer, ...limits }]).healers, [{ ...healer, ...limits }]);
+      assert.deepEqual(load([{ ...healer, ...limits }]).healers, [{ ...healer, ...limits, holdMinutes: 10 }]);
     }
     const bad: Record<string, unknown[]> = {
       id: [undefined, null, 1, "", "x".repeat(81)],
@@ -317,6 +318,7 @@ test("healers require an exact allowlist and apply bounded rate and timeout defa
       cooldownMinutes: [null, 0, -1, 1441, 1.5, "60", true],
       maxPerDay: [null, 0, -1, 25, 1.5, "3", true],
       timeoutSeconds: [null, 0, -1, 301, 1.5, "120", true],
+      holdMinutes: [null, -1, 121, 1.5, "10", true],
       unknown: [true],
     };
     for (const [key, values] of Object.entries(bad)) {
