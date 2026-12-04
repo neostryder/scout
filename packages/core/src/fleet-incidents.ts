@@ -14,7 +14,7 @@ export interface FleetPolicy {
   flapQuietMinutes: number;
   /** Consecutive clean checks an open incident needs before it resolves. */
   resolveAfterCleanChecks: number;
-  /** Notices one incident may send per calendar day (in the quiet-hours timezone) before one final capped notice. */
+  /** Notices one incident may send per calendar day (in the quiet-hours timezone) before one final capped notice. 0 means no cap, the default. */
   maxNoticesPerDay: number;
 }
 
@@ -26,7 +26,7 @@ export const DEFAULT_FLEET_POLICY: FleetPolicy = {
   flapWindowMinutes: 60,
   flapQuietMinutes: 60,
   resolveAfterCleanChecks: 3,
-  maxNoticesPerDay: 6,
+  maxNoticesPerDay: 0,
 };
 
 export interface FleetIncident {
@@ -263,7 +263,7 @@ function finish(db: Db, id: number, now: string, kind: FleetDecision["kind"], re
   if (sends && policy) {
     const start = dayStart(now, policy.quietHours);
     const sent = eventsSince(db, id, "notice", start);
-    if (sent >= policy.maxNoticesPerDay) {
+    if (policy.maxNoticesPerDay > 0 && sent >= policy.maxNoticesPerDay) {
       const already = eventsSince(db, id, "capped", start) > 0;
       if (!already) event(db, id, now, "capped", String(sent));
       outKind = already ? "suppressed" : "capped";
