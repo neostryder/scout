@@ -513,10 +513,13 @@ Each `healers` row takes these fields:
 - `cooldownMinutes`: optional, 1 to 1440, default 60.
 - `maxPerDay`: optional, 1 to 24, default 3.
 - `timeoutSeconds`: optional, 1 to 300, default 120.
+- `holdMinutes`: optional, 0 to 120, default 10. It sets how many minutes the hub holds a new incident notice while this healer runs first.
 
 Host and component match exactly. Wildcards, regular expressions, or control characters in either field make the file malformed, and so does an unknown key or a missing required key.
 
-A healer runs only after the hub announces an open incident whose host, component, and failureClass all equal the row's values, either as a notify-now or as an escalation. Digests, suppressed incidents, and recovered incidents never start a healer. The hub sends the incident notice first and then runs the command with `{"incident": {id, host, component, failureClass, severity, state, firstSeen, lastSeen, count}, "packet": <the packet>}` on stdin. No packet text is passed to the command as arguments.
+A healer runs only after the hub announces an open incident whose host, component, and failureClass all equal the row's values, either as a notify-now or as an escalation. Digests, suppressed incidents, and recovered incidents never start a healer. The hub runs the command with `{"incident": {id, host, component, failureClass, severity, state, firstSeen, lastSeen, count}, "packet": <the packet>}` on stdin. No packet text is passed to the command as arguments.
+
+With a matching healer, the hub runs it when an incident opens, then holds the notice for `holdMinutes` minutes. If the incident is still open then, the notice goes out naming the healer in its first line. If it resolves first, no incident, recovery, or "healed attempt" notice goes out, and the events table shows `notice-held` then `notice-dropped`. If the healer can't run (cooldown, daily limit, another heal running) or fails, the notice goes out at once, plus the usual "heal failed" notice on failure. `holdMinutes` 0 keeps the old order: notice, heal, "healed attempt" notice. Escalations never wait, and held notices live in memory, so a restart mid-hold loses that notice, but the next escalation still sends one.
 
 The command's last stdout line may be `{"ok": true|false, "error": optional text}`. An exit code of 0 with no JSON counts as success. A non-zero exit, a timeout, or `ok: false` counts as a failure.
 

@@ -8,7 +8,7 @@ import { FleetService, type FleetServiceOptions } from "../src/fleet.ts";
 
 const T = "2026-10-31T18:00:00.000Z";
 const MIN = 60_000;
-const healer = { id: "restart-backup", command: ["restart", "backup"], host: "desktop", component: "backup", failureClass: "dead", cooldownMinutes: 60, maxPerDay: 3, timeoutSeconds: 120 };
+const healer = { id: "restart-backup", command: ["restart", "backup"], host: "desktop", component: "backup", failureClass: "dead", cooldownMinutes: 60, maxPerDay: 3, timeoutSeconds: 120, holdMinutes: 0 };
 
 function packet(overrides: Partial<IncidentPacket> = {}): IncidentPacket {
   const host = overrides.host ?? "desktop";
@@ -21,7 +21,7 @@ function packet(overrides: Partial<IncidentPacket> = {}): IncidentPacket {
   };
 }
 
-function setup(t: TestContext, options: { healers?: unknown[]; runCapture?: FleetServiceOptions["runCapture"]; run?: FleetServiceOptions["run"] } = {}) {
+function setup(t: TestContext, options: { healers?: unknown[]; runCapture?: FleetServiceOptions["runCapture"]; run?: FleetServiceOptions["run"]; later?: FleetServiceOptions["later"] } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "scout-fleet-heal-"));
   const configPath = join(dir, "fleet.json");
   writeFileSync(configPath, JSON.stringify({ healers: options.healers ?? [healer], policy: { escalateAfterMinutes: 1, escalateEveryMinutes: 1, resolveAfterCleanChecks: 1 }, digestTimes: ["03:33"], notifiers: [{ type: "command", command: ["notify"] }] }));
@@ -31,7 +31,7 @@ function setup(t: TestContext, options: { healers?: unknown[]; runCapture?: Flee
   const calls: { program: string; args: string[]; stdin: string; timeoutMs: number }[] = [];
   const logs: string[] = [];
   const service = new FleetService(db, {
-    configPath, now: () => now, log: (line) => logs.push(line),
+    configPath, now: () => now, log: (line) => logs.push(line), ...(options.later ? { later: options.later } : {}),
     run: options.run ?? (async (_program, _args, stdin) => { notices.push(JSON.parse(stdin) as FleetNotice); return { code: 0, error: null }; }),
     runCapture: async (program, args, stdin, timeoutMs) => {
       calls.push({ program, args, stdin, timeoutMs });
@@ -213,4 +213,61 @@ test("one in-flight heal per incident does not block later ticks", async (t) => 
   release?.();
   await drain();
   assert.equal(app.events("heal").length, 1);
+});
+
+function holdSetup(t: TestContext, runCapture?: FleetServiceOptions["runCapture"]) {
+  const timers: { fn: () => void; ms: number }[] = [];
+  const app = setup(t, {
+    healers: [{ ...healer, holdMinutes: 10 }],
+    ...(runCapture ? { runCapture } : {}),
+    later: (fn, ms) => { timers.push({ fn, ms }); return { stop() {} }; },
+  });
+  return { ...app, timers };
+}
+
+test("a heal runs before the notice, and a still-open incident is announced after the hold", async (t) => {
+  const app = holdSetup(t);
+  await app.service.accept([packet()]);
+  await drain();
+  assert.equal(app.calls.length, 1);
+  assert.equal(app.notices.length, 0);
+  assert.equal(app.events("notice-held")[0]?.detail, "restart-backup 10 min");
+  const release = app.timers.find((timer) => timer.ms === 10 * MIN);
+  assert.ok(release);
+  release.fn();
+  await drain();
+  assert.deepEqual(app.notices.map((notice) => notice.kind), ["incident"]);
+  assert.match(app.notices[0]?.body ?? "", /^The healer restart-backup ran 10 minutes ago and the incident is still open\./);
+});
+
+test("an incident that recovers during the hold sends nothing at all", async (t) => {
+  const app = holdSetup(t);
+  await app.service.accept([packet()]);
+  await drain();
+  await app.service.accept([packet({ recovered: true })]);
+  await drain();
+  app.timers.find((timer) => timer.ms === 10 * MIN)?.fn();
+  await drain();
+  assert.deepEqual(app.notices, []);
+  assert.equal(app.events("notice-dropped").length, 1);
+});
+
+test("a failed heal sends the notice at once with the heal failure", async (t) => {
+  const app = holdSetup(t, async () => ({ code: 1, stdout: "", error: null }));
+  await app.service.accept([packet()]);
+  await drain();
+  assert.deepEqual(app.notices.map((notice) => notice.kind).sort(), ["heal-failed", "incident"]);
+  assert.equal(app.events("notice-held").length, 0);
+});
+
+test("a heal that is skipped for cooldown sends the notice at once", async (t) => {
+  const app = holdSetup(t);
+  await app.service.accept([packet()]);
+  await drain();
+  app.advance(1);
+  await app.service.accept([packet({ recovered: true })]);
+  await app.service.accept([packet()]);
+  await drain();
+  assert.equal(app.calls.length, 1);
+  assert.ok(app.notices.some((notice) => notice.kind === "incident"));
 });

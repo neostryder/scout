@@ -40,6 +40,7 @@ import {
   type FleetDecision,
   type FleetDiagnosticConfig,
   type FleetFile,
+  type FleetHealerConfig,
   type FleetIncident,
   type FleetInvestigator,
   type FleetInvestigationConfig,
@@ -462,6 +463,8 @@ export class FleetService {
   private runCapture: NonNullable<FleetServiceOptions["runCapture"]>;
   private desktop: NonNullable<FleetServiceOptions["desktop"]> | undefined;
   private later: NonNullable<FleetServiceOptions["later"]>;
+  /** Incident notices waiting out a healer's hold window, by incident id. */
+  private held = new Map<number, Outbound>();
   private every: NonNullable<FleetServiceOptions["every"]>;
   private investigator: FleetInvestigator | undefined;
   private triage: FleetTriage | undefined;
@@ -1073,21 +1076,64 @@ export class FleetService {
 
   private async dispatchDecisions(decisions: FleetDecision[], extra: Outbound[] = []): Promise<void> {
     const outbound: Outbound[] = [...extra];
+    const holding = new Map<number, { notice: Outbound; healer: FleetHealerConfig }>();
     for (const decision of decisions) {
       const notice = this.noticeFor(decision);
-      if (notice) outbound.push(notice);
+      if (!notice) continue;
+      const id = decision.incident.id;
+      if (decision.kind === "recovered" && this.held.delete(id)) {
+        this.record(id, "notice-dropped", "recovered while the notice was held after a heal");
+        continue;
+      }
+      const healer = decision.kind === "notify-now" ? this.healerFor(decision.incident) : undefined;
+      if (healer && healer.holdMinutes > 0) holding.set(id, { notice, healer });
+      else outbound.push(notice);
     }
     await Promise.allSettled(outbound.map((item) => this.sendNotice(item, true)));
     for (const decision of decisions) {
       if (decision.kind !== "notify-now" && decision.kind !== "escalate") continue;
-      void this.heal(decision.incident.id).catch((error: unknown) => {
+      const id = decision.incident.id;
+      const hold = holding.get(id);
+      const run = hold ? this.healThenNotify(id, hold.notice, hold.healer) : this.heal(id).then(() => undefined);
+      void run.catch((error: unknown) => {
         this.log(`fleet heal failed: ${safeError(error instanceof Error ? error.message : "failed")}`);
       });
     }
   }
 
+  private healerFor(incident: FleetIncident): FleetHealerConfig | undefined {
+    return this.config().healers.find((row) => row.host === incident.host && row.component === incident.component && row.failureClass === incident.failureClass);
+  }
+
+  /** Runs the healer before anyone is told. A heal that did not run or failed sends the notice at once; one that ran holds it for the healer's window and sends it only if the incident is still open then. */
+  private async healThenNotify(incidentId: number, notice: Outbound, healer: FleetHealerConfig): Promise<void> {
+    const result = await this.heal(incidentId, true);
+    if (!result.startsWith("ran ")) {
+      await this.sendNotice(notice, true);
+      return;
+    }
+    this.record(incidentId, "notice-held", `${healer.id} ${healer.holdMinutes} min`);
+    this.held.set(incidentId, notice);
+    this.retries.push(this.later(() => {
+      void this.releaseHeld(incidentId, healer);
+    }, healer.holdMinutes * 60_000));
+  }
+
+  private async releaseHeld(incidentId: number, healer: FleetHealerConfig): Promise<void> {
+    const notice = this.held.get(incidentId);
+    if (!notice) return;
+    this.held.delete(incidentId);
+    const incident = incidentById(this.db, incidentId);
+    if (!incident || incident.state !== "open") {
+      this.record(incidentId, "notice-dropped", "the incident closed while the notice was held after a heal");
+      return;
+    }
+    const body = `The healer ${healer.id} ran ${healer.holdMinutes} minutes ago and the incident is still open.\n${notice.notice.body}`.slice(0, 4000);
+    await this.sendNotice({ ...notice, notice: { ...notice.notice, body } }, true);
+  }
+
   /** Runs the one healer the allowlist names for the incident and says what it did. */
-  private async heal(incidentId: number): Promise<string> {
+  private async heal(incidentId: number, quiet = false): Promise<string> {
     if (this.healing.has(incidentId)) return "skipped: a heal is already running";
     const incident = incidentById(this.db, incidentId);
     if (!incident || incident.state !== "open") return "skipped: incident is not open";
@@ -1126,7 +1172,7 @@ export class FleetService {
       }
       error = error === null ? null : safeError(error);
       this.record(incidentId, ok ? "heal" : "heal-failed", `${key}${ok ? healer.id : error}`);
-      await this.sendNotice({ incidentId, notice: {
+      if (!(ok && quiet)) await this.sendNotice({ incidentId, notice: {
         title: `${ok ? "healed attempt" : "heal failed"}: ${host} ${component}`.slice(0, 200),
         body: ok ? "The heal command completed. The next check will determine recovery." : error ?? "heal failed",
         severity: ok ? "info" : "warning",
