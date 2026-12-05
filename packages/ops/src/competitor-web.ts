@@ -32,7 +32,7 @@ export function firecrawlScraper(options: { post: Poster; bases: string[] }): Sc
     let failure = "FireCrawl has no address";
     for (const base of [...bases]) {
       try {
-        const response = await options.post(`${base}/v1/scrape`, {
+        const response = await options.post(`${base}/v2/scrape`, {
           method: "POST", headers: { "content-type": "application/json" },
           body: JSON.stringify({ url, formats: [want], onlyMainContent: want === "markdown" }), signal: AbortSignal.timeout(SCRAPE_TIMEOUT_MS),
         });
