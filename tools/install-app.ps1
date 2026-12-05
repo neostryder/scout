@@ -94,7 +94,7 @@ try {
         $repeat = New-ScheduledTaskTrigger -Daily -At (Get-Date)
         $repeat.Repetition = (New-ScheduledTaskTrigger -Once -At (Get-Date) -RepetitionInterval (New-TimeSpan -Minutes 5) -RepetitionDuration (New-TimeSpan -Days 1)).Repetition
         $triggers = @((New-ScheduledTaskTrigger -AtLogOn -User $user), $repeat)
-        $settings = New-ScheduledTaskSettingsSet -Disable -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount $RestartCount -RestartInterval (New-TimeSpan -Minutes 1) -MultipleInstances IgnoreNew -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
+        $settings = New-ScheduledTaskSettingsSet -Disable -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount $RestartCount -RestartInterval (New-TimeSpan -Minutes 1) -Priority 4 -MultipleInstances IgnoreNew -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
         if (Get-ScheduledTask -TaskName $Name -ErrorAction SilentlyContinue) {
             Set-ScheduledTask -TaskName $Name -Action $action -Trigger $triggers -Settings $settings | Out-Null
             return
