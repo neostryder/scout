@@ -4,6 +4,7 @@ import { runCommandCapture, type FleetService, type FleetServiceOptions, type Ti
 
 export interface FleetLocalOptions {
   now?: () => Date;
+  elapsed?: () => number;
   every?: (fn: () => void, ms: number) => TimerHandle;
   log?: (line: string) => void;
   intervalMs?: number;
@@ -12,6 +13,8 @@ export interface FleetLocalOptions {
   readTail?: (path: string, bytes: number) => Promise<string>;
   stat?: (path: string) => Promise<{ mtimeMs: number }>;
 }
+
+const STALL_GRACE_MS = 5_000;
 
 function safeError(error: unknown): string {
   const message = error instanceof Error ? error.message : "failed";
@@ -42,6 +45,7 @@ export class FleetLocalSource {
   private db: Db;
   private fleet: FleetService;
   private now: () => Date;
+  private elapsed: () => number;
   private every: NonNullable<FleetLocalOptions["every"]>;
   private log: (line: string) => void;
   private intervalMs: number;
@@ -56,6 +60,7 @@ export class FleetLocalSource {
     this.db = db;
     this.fleet = fleet;
     this.now = options.now ?? (() => new Date());
+    this.elapsed = options.elapsed ?? (() => performance.now());
     this.every = options.every ?? defaultEvery;
     this.log = options.log ?? (() => undefined);
     this.intervalMs = options.intervalMs ?? 120_000;
@@ -94,11 +99,19 @@ export class FleetLocalSource {
         }
       }
       const run = async (program: string, args: string[], timeoutMs = 15_000) => {
-        try {
-          return await this.runCapture(program, args, "", timeoutMs);
-        } catch (error) {
-          return { code: null, stdout: "", error: (error as NodeJS.ErrnoException | null)?.code === "ENOENT" ? "ENOENT" : safeError(error) };
+        // A probe that "timed out" long after its deadline did not hang: the hub itself was starved of CPU and its timer fired late.
+        for (let attempt = 0; attempt < 2; attempt += 1) {
+          const started = this.elapsed();
+          let result: Awaited<ReturnType<NonNullable<FleetServiceOptions["runCapture"]>>>;
+          try {
+            result = await this.runCapture(program, args, "", timeoutMs);
+          } catch (error) {
+            result = { code: null, stdout: "", error: (error as NodeJS.ErrnoException | null)?.code === "ENOENT" ? "ENOENT" : safeError(error) };
+          }
+          if (result.error !== "timeout" || this.elapsed() - started <= timeoutMs + STALL_GRACE_MS) return result;
+          this.log(`fleet local: ${program} timed out only because the hub was stalled; asking again`);
         }
+        throw new Error(`the hub was stalled while ${program} ran`);
       };
       const probes: Promise<LocalObservation>[] = config.disk.paths.map(async (path): Promise<LocalObservation> => {
         try { return { kind: "disk", path, ...await this.statfs(path) }; }

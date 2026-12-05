@@ -319,3 +319,41 @@ test("start and stop manage one timer with the default or supplied interval", as
   custom.stop();
   assert.equal(stops, 2);
 });
+
+test("a WSL timeout that fires long after its deadline is a stalled hub, not a dead WSL", async (t) => {
+  const f = fixture();
+  t.after(() => f.db.close());
+  f.healthy();
+  const capture = f.options.runCapture!;
+  let wslRuns = 0;
+  let clock = 0;
+  const options: FleetLocalOptions = {
+    ...f.options,
+    elapsed: () => clock,
+    runCapture: async (program, args, stdin, timeoutMs) => {
+      if (program !== "wsl.exe") return capture(program, args, stdin, timeoutMs);
+      wslRuns += 1;
+      clock += wslRuns === 1 ? 300_000 : 40;
+      return wslRuns === 1 ? { code: null, stdout: "", error: "timeout" } : { code: 0, stdout: "", error: null };
+    },
+  };
+  await new FleetLocalSource(f.db, f.fleet, options).tick();
+  assert.equal(wslRuns, 2);
+  assert.equal(f.batches.length, 0);
+  assert.ok(f.logs.some((line) => /stalled/.test(line)));
+});
+
+test("a tick whose probes keep timing out after stalls is dropped instead of reporting failures", async (t) => {
+  const f = fixture();
+  t.after(() => f.db.close());
+  f.healthy();
+  let clock = 0;
+  const options: FleetLocalOptions = {
+    ...f.options,
+    elapsed: () => (clock += 200_000),
+    runCapture: async () => ({ code: null, stdout: "", error: "timeout" }),
+  };
+  await new FleetLocalSource(f.db, f.fleet, options).tick();
+  assert.equal(f.batches.length, 0);
+  assert.ok(f.logs.some((line) => /hub was stalled/.test(line)));
+});
