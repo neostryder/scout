@@ -120,13 +120,6 @@ export async function cressetNotice(notice: OutageNotice, kit: CressetKit | null
   return true;
 }
 
-/** One quiet status event that Cresset's silence watch counts as the hub being alive. The fixed fingerprint merges the beats into one open event with a count. */
-export async function cressetHeartbeat(kit: CressetKit | null = cressetKit()): Promise<"sent" | "spooled" | "off"> {
-  if (kit === null) return "off";
-  const delivered = await runCressetKit(kit, ["send", "--sender", kit.sender, "--title", "Scout hub heartbeat", "--severity", "info", "--kind", "status", "--component", "scout", "--class", "heartbeat", "--fingerprint", "scout-hub-heartbeat"]);
-  return delivered ? "sent" : "spooled";
-}
-
 export class Notifier {
   private options: NotifierOptions;
 
