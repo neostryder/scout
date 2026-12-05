@@ -329,7 +329,7 @@ Each confirmed outage and each recovery shows a desktop notification on the hub 
 
 To check the setup, press Send a test notice on the Outages tab. The same tab shows the status of each notice channel.
 
-**Cresset notices.** Scout can also post outage and fleet notices to Cresset through the Cresset client kit while `~/.cresset/cresset.json` lists a `scout-notify` sender whose mode is `both` or `cresset`. In `both` mode Discord and desktop stay the delivery path, and the kit spools a post when Cresset cannot be reached. With that sender active, the hub also sends a "Scout hub heartbeat" status event every five minutes so Cresset's silence watch can notice a stopped hub. The heartbeat runs beside the relay-heartbeat post, and starting the hub with `--no-relay` skips it.
+**Cresset notices.** Scout can also post outage and fleet notices to Cresset through the Cresset client kit while `~/.cresset/cresset.json` lists a `scout-notify` sender whose mode is `both` or `cresset`. In `both` mode Discord and desktop stay the delivery path, and the kit spools a post when Cresset cannot be reached.
 
 ### Switches and maintenance
 
