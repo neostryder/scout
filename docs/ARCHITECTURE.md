@@ -156,7 +156,7 @@ flowchart TD
   WATCH --> SSH["SSH connection and greeting<br/>8-second limits<br/>up, hung or down"]
   WATCH --> OBS["Health targets and watched services<br/>outage after 2 consecutive failures"]
   WATCH --> HEART["heartbeat.json<br/>every 30 seconds"]
-  HEART --> DOG["watchdog.ts<br/>check every 60 seconds<br/>stale after 180 seconds"]
+  HEART --> DOG["watchdog.ts<br/>check every 60 seconds<br/>stale after 180 seconds<br/>restart hub after 120 seconds"]
   LIVE --> METERS["MeterSchedule<br/>unless --no-meters"]
   METERS --> RESOURCE{"Resources page active"}
   RESOURCE -->|"yes"| M10["Every 10 seconds"]
