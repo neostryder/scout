@@ -18,7 +18,7 @@ test("a page is read through the first FireCrawl address that answers, and that 
   const read = await scrape("https://example.com/a", "markdown");
   assert.deepEqual(read, { title: "Mapper | Site", description: "Maps.", markdown: "# Hi", links: ["https://x.test/"] });
   await scrape("https://example.com/a", "markdown");
-  assert.deepEqual(asked, ["http://one:3002/v1/scrape", "http://two:3002/v1/scrape", "http://two:3002/v1/scrape"]);
+  assert.deepEqual(asked, ["http://one:3002/v2/scrape", "http://two:3002/v2/scrape", "http://two:3002/v2/scrape"]);
 });
 
 test("when no address can read the page the last reason is thrown", async () => {
