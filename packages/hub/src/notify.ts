@@ -14,10 +14,14 @@ export interface NotifierOptions {
   readStored?: () => string | undefined;
   fetch?: typeof fetch;
   desktop?: (notice: OutageNotice) => Promise<void>;
-  /** Sends the notice to Cresset. Resolves false when Scout is not set up as a Cresset sender, so nothing was sent. */
+  /** Sends the notice to Cresset. Resolves false when Cresset did not take it: Scout is not a sender, or the kit kept the post for later. */
   cresset?: (notice: OutageNotice) => Promise<boolean>;
   log?: (line: string) => void;
+  /** Overrides the mode read from the kit config. */
+  cressetOnly?: () => boolean;
 }
+
+export interface NoticeChannels { discord: boolean; desktop: boolean; cressetOnly?: boolean }
 
 const WEBHOOK = /^https:\/\/(?:discord(?:app)?\.com)\/api\/webhooks\/\d+\/[\w-]+$/;
 
@@ -70,7 +74,7 @@ export function resetStoredWebhook(): void {
 export const CRESSET_SENDER = "scout-notify";
 const CRESSET_SEVERITY = { high: "error", warn: "warning", info: "info" } as const;
 
-interface CressetKit { kit: string; sender: string }
+interface CressetKit { kit: string; sender: string; mode?: "both" | "cresset" }
 
 /** The client kit and sender to use, or null while the kit config has no active `scout-notify` sender (absent, or mode direct). */
 export function cressetKit(env: NodeJS.ProcessEnv = process.env, read: (path: string) => string = (path) => readFileSync(path, "utf8")): CressetKit | null {
@@ -81,7 +85,7 @@ export function cressetKit(env: NodeJS.ProcessEnv = process.env, read: (path: st
     const entry = config.senders?.[CRESSET_SENDER];
     if (!entry) return null;
     const mode = typeof entry.mode === "string" ? entry.mode : typeof config.default_mode === "string" ? config.default_mode : "direct";
-    return mode === "direct" ? null : { kit: join(dirname(configPath), "cresset-notify.mjs"), sender: CRESSET_SENDER };
+    return mode === "direct" ? null : { kit: join(dirname(configPath), "cresset-notify.mjs"), sender: CRESSET_SENDER, mode: mode === "cresset" ? "cresset" : "both" };
   } catch { return null; }
 }
 
@@ -113,11 +117,10 @@ function runCressetKit(kit: CressetKit, args: string[]): Promise<boolean> {
   });
 }
 
-/** Hands one notice to the Cresset client kit. In both mode Scout's own channels have already run, so the kit only posts to Cresset and spools the post when Cresset cannot be reached. */
+/** Hands one notice to the Cresset client kit. Resolves false when Scout is not a Cresset sender, or when Cresset could not be reached and the kit kept the post for its next run. */
 export async function cressetNotice(notice: OutageNotice, kit: CressetKit | null = cressetKit()): Promise<boolean> {
   if (kit === null) return false;
-  await runCressetKit(kit, ["send", "--sender", kit.sender, "--title", notice.title, "--description", notice.body, "--severity", CRESSET_SEVERITY[notice.severity], "--component", "scout", "--class", "outage"]);
-  return true;
+  return runCressetKit(kit, ["send", "--sender", kit.sender, "--title", notice.title, "--description", notice.body, "--severity", CRESSET_SEVERITY[notice.severity], "--component", "scout", "--class", "outage"]);
 }
 
 export class Notifier {
@@ -135,13 +138,30 @@ export class Notifier {
     return storedMemo.value;
   }
 
+  /** In `cresset` mode Cresset delivers each notice, and Scout's own channels run only when the kit cannot hand it over. */
+  private cressetOnly(): boolean {
+    if (this.options.cressetOnly) return this.options.cressetOnly();
+    return this.options.cresset === undefined && this.options.desktop === undefined && this.options.fetch === undefined && cressetKit()?.mode === "cresset";
+  }
+
   /** Which channels are set up, for the page. */
-  channels(): { discord: boolean; desktop: boolean } {
-    return { discord: this.webhook() !== undefined, desktop: true };
+  channels(): NoticeChannels {
+    return { discord: this.webhook() !== undefined, desktop: true, ...(this.cressetOnly() ? { cressetOnly: true } : {}) };
   }
 
   async send(notice: OutageNotice): Promise<ChannelResult[]> {
     const results: ChannelResult[] = [];
+    const only = this.cressetOnly();
+    const cresset = this.options.cresset ?? (only || (this.options.desktop === undefined && this.options.fetch === undefined) ? cressetNotice : undefined);
+    const post = async (): Promise<void> => {
+      if (!cresset) return;
+      try { if (await cresset(notice)) results.push({ channel: "cresset", ok: true, error: null }); }
+      catch (err) { results.push({ channel: "cresset", ok: false, error: err instanceof Error ? err.message : "cresset send failed" }); }
+    };
+    if (only) {
+      await post();
+      if (results.some((result) => result.ok)) return results;
+    }
     const url = this.webhook();
     if (url !== undefined) {
       try {
@@ -155,11 +175,7 @@ export class Notifier {
       await (this.options.desktop ?? desktopNotice)(notice);
       results.push({ channel: "desktop", ok: true, error: null });
     } catch (err) { results.push({ channel: "desktop", ok: false, error: err instanceof Error ? err.message : "notification failed" }); }
-    const cresset = this.options.cresset ?? (this.options.desktop === undefined && this.options.fetch === undefined ? cressetNotice : undefined);
-    if (cresset) {
-      try { if (await cresset(notice)) results.push({ channel: "cresset", ok: true, error: null }); }
-      catch (err) { results.push({ channel: "cresset", ok: false, error: err instanceof Error ? err.message : "cresset send failed" }); }
-    }
+    if (!only) await post();
     for (const result of results) if (!result.ok) (this.options.log ?? console.error)(`notice not delivered (${result.channel}): ${result.error}`);
     return results;
   }

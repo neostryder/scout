@@ -14,6 +14,8 @@ export interface FleetPolicy {
   flapQuietMinutes: number;
   /** Consecutive clean checks an open incident needs before it resolves. */
   resolveAfterCleanChecks: number;
+  /** Minutes a new critical incident must stay open before its first notice goes out. Data at risk is not held. 0 sends at once, the default. */
+  confirmMinutes: number;
   /** Notices one incident may send per calendar day (in the quiet-hours timezone) before one final capped notice. 0 means no cap, the default. */
   maxNoticesPerDay: number;
 }
@@ -27,6 +29,7 @@ export const DEFAULT_FLEET_POLICY: FleetPolicy = {
   flapQuietMinutes: 60,
   resolveAfterCleanChecks: 3,
   maxNoticesPerDay: 0,
+  confirmMinutes: 0,
 };
 
 export interface FleetIncident {
@@ -99,6 +102,7 @@ export function resolvePolicy(partial?: Partial<FleetPolicy> | null): FleetPolic
     flapQuietMinutes: partial?.flapQuietMinutes ?? DEFAULT_FLEET_POLICY.flapQuietMinutes,
     resolveAfterCleanChecks: partial?.resolveAfterCleanChecks ?? DEFAULT_FLEET_POLICY.resolveAfterCleanChecks,
     maxNoticesPerDay: partial?.maxNoticesPerDay ?? DEFAULT_FLEET_POLICY.maxNoticesPerDay,
+    confirmMinutes: partial?.confirmMinutes ?? DEFAULT_FLEET_POLICY.confirmMinutes,
   };
 }
 
@@ -213,7 +217,7 @@ function later(a: string, b: string): string {
   return left >= right ? a : b;
 }
 
-function dataAtRisk(packet: IncidentPacket): boolean {
+export function dataAtRisk(packet: IncidentPacket): boolean {
   return packet.failureClass === "resources" || packet.evidence.snapshot?.dataAtRisk === true;
 }
 
