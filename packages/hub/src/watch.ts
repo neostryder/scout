@@ -5,7 +5,7 @@ import { hubMachineId, hubMachineName, isPaused, outageNotice, recordMonitorGap,
 import { runMachineChecks, type MachineCheckOptions, type WatchedMachine } from "@scout/ops";
 import type { HubAlerts } from "./alerts.ts";
 import type { LiveClock } from "./live.ts";
-import { Notifier, type ChannelResult } from "./notify.ts";
+import { Notifier, type ChannelResult, type NoticeChannels } from "./notify.ts";
 
 export const WATCH_INTERVAL_MS = 120_000;
 export const HEARTBEAT_MS = 30_000;
@@ -98,7 +98,7 @@ export class HubWatch {
     return updateWatchFile(this.options.configPath, this.readConfig(), body);
   }
 
-  status(): { running: boolean; intervalMs: number; lastCycleAt: string | null; paused: boolean; channels: { discord: boolean; desktop: boolean } } {
+  status(): { running: boolean; intervalMs: number; lastCycleAt: string | null; paused: boolean; channels: NoticeChannels } {
     const now = new Date(this.clock.now()).toISOString();
     return { running: this.started, intervalMs: this.intervalMs, lastCycleAt: this.lastCycleAt, paused: isPaused(this.readConfig(), now), channels: this.notifier.channels() };
   }

@@ -1,5 +1,5 @@
 import { MeterAlertTracker, latestMeters, updateMeterAlertsFile, type ActiveMeterAlert, type Db, type MeterAlertSettings, type OutageNotice } from "@scout/core";
-import type { Notifier } from "./notify.ts";
+import type { NoticeChannels, Notifier } from "./notify.ts";
 
 export interface MeterAlertsOptions {
   /** The settings, read from `.scout-data/meter-alerts.json` and re-read when the file changes. */
@@ -30,7 +30,7 @@ export class HubMeterAlerts {
     return notices;
   }
 
-  status(): { settings: MeterAlertSettings; channels: { discord: boolean; desktop: boolean }; active: ActiveMeterAlert[] } {
+  status(): { settings: MeterAlertSettings; channels: NoticeChannels; active: ActiveMeterAlert[] } {
     return { settings: this.options.settings(), channels: this.options.notifier.channels(), active: this.tracker.active() };
   }
 
