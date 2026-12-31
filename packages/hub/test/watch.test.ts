@@ -159,7 +159,7 @@ test("the Discord post carries the notice, refuses a non-Discord address and nev
   const bad = new Notifier({ webhook: () => "https://evil.example.test/hook", fetch: (async () => { throw new Error("must not be called"); }) as never, desktop: async () => { throw new Error("no display"); }, log: () => {} });
   const refused = await bad.send({ title: "t", body: "b", severity: "info" });
   assert.deepEqual(refused.map((row) => [row.channel, row.ok, row.error]), [["discord", false, "SCOUT_DISCORD_WEBHOOK is not a Discord webhook address"], ["desktop", false, "no display"]]);
-  assert.deepEqual(new Notifier({ webhook: () => undefined }).channels(), { discord: false, desktop: true });
+  assert.deepEqual(new Notifier({ webhook: () => undefined, cressetOnly: () => false }).channels(), { discord: false, desktop: true });
   t.after(() => {});
 });
 
@@ -168,7 +168,8 @@ test("Scout posts to Cresset only while the kit config lists an active scout-not
   assert.equal(kitConfig({ senders: {} }), null, "no sender entry means nothing is sent");
   assert.equal(kitConfig({ senders: { "scout-notify": { mode: "direct" } } }), null, "direct mode never contacts Cresset");
   assert.equal(kitConfig({ default_mode: "direct", senders: { "scout-notify": {} } }), null, "a sender with no mode takes the default mode");
-  assert.deepEqual(kitConfig({ senders: { "scout-notify": { mode: "both" } } }), { kit: join("C:/cresset", "cresset-notify.mjs"), sender: "scout-notify" });
+  assert.deepEqual(kitConfig({ senders: { "scout-notify": { mode: "both" } } }), { kit: join("C:/cresset", "cresset-notify.mjs"), sender: "scout-notify", mode: "both" });
+  assert.equal(kitConfig({ senders: { "scout-notify": { mode: "cresset" } } })?.mode, "cresset");
   assert.deepEqual(kitConfig({ default_mode: "both", senders: { "scout-notify": {} } })?.sender, "scout-notify");
   assert.equal(cressetKit({ CRESSET_CONFIG: "C:/cresset/cresset.json" }, () => { throw new Error("missing"); }), null, "an unreadable config means nothing is sent");
   assert.equal(await cressetNotice({ title: "t", body: "b", severity: "info" }, null), false);
@@ -180,6 +181,20 @@ test("Scout posts to Cresset only while the kit config lists an active scout-not
   assert.deepEqual(skipped.map((row) => row.channel), ["desktop"], "a Scout that is not a Cresset sender reports no Cresset channel");
   const failed = await new Notifier({ webhook: () => undefined, desktop: async () => {}, log: () => {}, cresset: async () => { throw new Error("kit missing"); } }).send({ title: "t", body: "b", severity: "info" });
   assert.deepEqual(failed.map((row) => [row.channel, row.ok, row.error]), [["desktop", true, null], ["cresset", false, "kit missing"]]);
+});
+
+test("in cresset mode the notice goes to Cresset alone, and Scout's own channels run only when Cresset does not take it", async () => {
+  const desk: string[] = [];
+  const make = (cresset: () => Promise<boolean>) => new Notifier({ webhook: () => undefined, desktop: async (notice) => { desk.push(notice.title); }, log: () => {}, cresset, cressetOnly: () => true });
+  const taken = await make(async () => true).send({ title: "Backup failed", body: "b", severity: "warn" });
+  assert.deepEqual(taken.map((row) => row.channel), ["cresset"]);
+  assert.deepEqual(desk, []);
+  const kept = await make(async () => false).send({ title: "Backup failed", body: "b", severity: "warn" });
+  assert.deepEqual(kept.map((row) => row.channel), ["desktop"]);
+  const broken = await make(async () => { throw new Error("kit missing"); }).send({ title: "Backup failed", body: "b", severity: "warn" });
+  assert.deepEqual(broken.map((row) => [row.channel, row.ok]), [["cresset", false], ["desktop", true]]);
+  assert.deepEqual(desk, ["Backup failed", "Backup failed"]);
+  assert.deepEqual(make(async () => true).channels(), { discord: false, desktop: true, cressetOnly: true });
 });
 
 for (const value of [undefined, WEBHOOK]) test(`notifiers share one stored webhook read when a value is ${value === undefined ? "absent" : "present"}`, (t) => {

@@ -105,7 +105,7 @@ export function createResourcesView(root) {
     } }, "Save alerts");
     const channels = alertStatus.channels ?? {};
     alertsBox.replaceChildren(h("summary", {}, "Alerts"),
-      h("p", { class: "alerts-help" }, `Scout sends one notice when a meter stays at or over its threshold for the minutes shown, and one when it falls back. Notices go to ${channels.discord ? "Discord and the desktop" : "the desktop on the hub machine"}.`),
+      h("p", { class: "alerts-help" }, `Scout sends one notice when a meter stays at or over its threshold for the minutes shown, and one when it falls back. ${channels.cressetOnly ? "Notices go to Cresset, or to the desktop on the hub machine and any configured Discord webhook when Cresset cannot be reached." : `Notices go to ${channels.discord ? "Discord and the desktop" : "the desktop on the hub machine"}.`}`),
       alertsActive,
       h("div", { class: "alerts-grid" }, ...fields.map((f) => h("div", { class: "alerts-row" },
         h("label", { class: "alerts-name" }, f.enabled, h("span", {}, f.row.label), h("small", {}, f.row.hint)),

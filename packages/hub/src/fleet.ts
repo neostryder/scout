@@ -30,6 +30,7 @@ import {
   parsePacket,
   redact,
   resolvePolicy,
+  dataAtRisk,
   ruleKey,
   runArgv,
   snooze,
@@ -1031,6 +1032,7 @@ export class FleetService {
     let severity: Severity = "info";
     for (const group of built.groups) {
       for (const incident of group.incidents) {
+        if (incident.state === "resolved") continue;
         if (incident.severity === "critical") severity = "critical";
         else if (incident.severity === "warning" && severity === "info") severity = "warning";
       }
@@ -1082,9 +1084,10 @@ export class FleetService {
       if (!notice) continue;
       const id = decision.incident.id;
       if (decision.kind === "recovered" && this.held.delete(id)) {
-        this.record(id, "notice-dropped", "recovered while the notice was held after a heal");
+        this.record(id, "notice-dropped", "recovered while the notice was held");
         continue;
       }
+      if (decision.kind === "notify-now" && this.holdForConfirm(decision.incident, notice)) continue;
       const healer = decision.kind === "notify-now" ? this.healerFor(decision.incident) : undefined;
       if (healer && healer.holdMinutes > 0 && decision.incident.severity !== "critical") holding.set(id, { notice, healer });
       else outbound.push(notice);
@@ -1099,6 +1102,29 @@ export class FleetService {
         this.log(`fleet heal failed: ${safeError(error instanceof Error ? error.message : "failed")}`);
       });
     }
+  }
+
+  /** Holds a new critical incident's first notice for `confirmMinutes`, so a fault that clears on its own tells nobody. Its healer still runs at once. */
+  private holdForConfirm(incident: FleetIncident, notice: Outbound): boolean {
+    const minutes = resolvePolicy(this.config().policy).confirmMinutes;
+    if (minutes === 0 || incident.severity !== "critical" || dataAtRisk(incident.packet)) return false;
+    this.record(incident.id, "notice-held", `confirm ${minutes} min`);
+    this.held.set(incident.id, notice);
+    this.retries.push(this.later(() => {
+      void this.releaseConfirmed(incident.id);
+    }, minutes * 60_000));
+    return true;
+  }
+
+  private async releaseConfirmed(incidentId: number): Promise<void> {
+    const notice = this.held.get(incidentId);
+    if (!notice) return;
+    this.held.delete(incidentId);
+    if (incidentById(this.db, incidentId)?.state !== "open") {
+      this.record(incidentId, "notice-dropped", "the incident closed while the notice was held");
+      return;
+    }
+    await this.sendNotice(notice, true);
   }
 
   private healerFor(incident: FleetIncident): FleetHealerConfig | undefined {

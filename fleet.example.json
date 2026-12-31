@@ -9,7 +9,8 @@
     "flapWindowMinutes": 60,
     "flapQuietMinutes": 60,
     "resolveAfterCleanChecks": 3,
-    "maxNoticesPerDay": 6
+    "maxNoticesPerDay": 6,
+    "confirmMinutes": 10
   },
   "components": [
     {

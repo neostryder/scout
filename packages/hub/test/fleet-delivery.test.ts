@@ -237,3 +237,45 @@ test("the Cresset notifier sends the incident fields and closes the event on rec
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("a new critical incident waits for confirmation, is dropped when it recovers, and data at risk goes at once", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "scout-fleet-confirm-"));
+  const db = openCatalog(":memory:");
+  try {
+    const path = join(dir, "fleet.json");
+    writeFileSync(path, JSON.stringify({ ingestTokenEnv: "T", policy: { confirmMinutes: 15, resolveAfterCleanChecks: 1 }, notifiers: [{ type: "webhook", urlEnv: "HOOK" }] }));
+    const scheduled: { ms: number; fn: () => void }[] = [];
+    const posted: string[] = [];
+    let now = new Date(T);
+    const service = new FleetService(db, {
+      configPath: path,
+      env: (name) => (name === "HOOK" ? "http://hooks.example/x" : "secret"),
+      now: () => now,
+      log: () => {},
+      later: (fn, ms) => { scheduled.push({ fn, ms }); return { stop() { /* nothing to cancel */ } }; },
+      every: () => ({ stop() { /* no interval */ } }),
+      fetch: (async (_url: string, init: { body: string }) => { posted.push(init.body); return new Response("ok"); }) as never,
+    });
+    const critical = { severity: "critical" as const, failureClass: "dead" as const };
+    await service.accept([packet({ ...critical, component: "relay" })]);
+    assert.equal(posted.length, 0, "nothing goes out before the confirmation wait ends");
+    assert.equal(scheduled[0]?.ms, 15 * MIN);
+    now = new Date(plus(T, 4 * MIN));
+    await service.accept([packet({ ...critical, component: "relay", recovered: true, lastSeen: plus(T, 4 * MIN) })]);
+    scheduled[0]!.fn();
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(posted.length, 0, "a fault that cleared in the wait sends neither notice");
+
+    await service.accept([packet({ ...critical, component: "proxy" })]);
+    scheduled.at(-1)!.fn();
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(posted.length, 1, "a fault still open after the wait is announced");
+
+    await service.accept([packet({ severity: "critical", failureClass: "resources", component: "disk" })]);
+    assert.equal(posted.length, 2, "data at risk is not held");
+    service.stop();
+  } finally {
+    db.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

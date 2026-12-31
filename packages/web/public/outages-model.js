@@ -34,6 +34,7 @@ export function itemGroups(items) {
 
 export function channelText(channels) {
   if (!channels) return "Notices are not set up.";
+  if (channels.cressetOnly) return "Notices go to Cresset. If Cresset cannot take one, it goes to a desktop notification on the hub machine and, if configured, to Discord.";
   return channels.discord ? "Notices go to Discord and to a desktop notification on the hub machine." : "Notices go to a desktop notification on the hub machine. Set SCOUT_DISCORD_WEBHOOK on the hub machine to add Discord.";
 }
 

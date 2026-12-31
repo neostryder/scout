@@ -197,7 +197,7 @@ function hook(value: unknown): FleetCommandHook | null {
 function policy(value: unknown): Partial<FleetPolicy> | null {
   if (value === undefined) return null;
   if (!isRecord(value)) return null;
-  const allowed = new Set(["quietHours", "escalateAfterMinutes", "escalateEveryMinutes", "flapReopens", "flapWindowMinutes", "flapQuietMinutes", "resolveAfterCleanChecks", "maxNoticesPerDay"]);
+  const allowed = new Set(["quietHours", "escalateAfterMinutes", "escalateEveryMinutes", "flapReopens", "flapWindowMinutes", "flapQuietMinutes", "resolveAfterCleanChecks", "maxNoticesPerDay", "confirmMinutes"]);
   for (const key of Object.keys(value)) if (!allowed.has(key)) return null;
   const result: Partial<FleetPolicy> = {};
   if (value.quietHours !== undefined) {
@@ -207,7 +207,7 @@ function policy(value: unknown): Partial<FleetPolicy> | null {
     if (typeof timezone !== "string" || (timezone !== "local" && !TZ.test(timezone))) return null;
     result.quietHours = { start, end, timezone };
   }
-  for (const key of ["escalateAfterMinutes", "escalateEveryMinutes", "flapReopens", "flapWindowMinutes", "flapQuietMinutes", "resolveAfterCleanChecks", "maxNoticesPerDay"] as const) {
+  for (const key of ["escalateAfterMinutes", "escalateEveryMinutes", "flapReopens", "flapWindowMinutes", "flapQuietMinutes", "resolveAfterCleanChecks", "maxNoticesPerDay", "confirmMinutes"] as const) {
     if (value[key] === undefined) continue;
     const number = value[key];
     if (typeof number !== "number" || !Number.isSafeInteger(number) || number < 1 || number > 100_000) return null;
